@@ -6,6 +6,7 @@ Writes results/gs_data.json and results/gs_data_shieldsio.json.
 import json
 import os
 import re
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -25,23 +26,65 @@ HEADERS = {
 }
 
 
-def fetch(url, attempts=4):
+TOR_SOCKS = os.environ.get("TOR_SOCKS", "127.0.0.1:9050")
+
+
+def validate_html(html):
+    if "gs_captcha" in html or "not a robot" in html.lower() or "unusual traffic" in html.lower():
+        raise RuntimeError("Google Scholar returned a CAPTCHA")
+    if "gsc_prf_in" not in html:
+        raise RuntimeError(f"Unexpected Google Scholar response (length {len(html)})")
+    return html
+
+
+def fetch_direct(url, attempts=2):
     last_error = None
     for attempt in range(attempts):
         req = urllib.request.Request(url, headers=HEADERS)
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
-                html = resp.read().decode("utf-8", errors="replace")
-            if "gs_captcha" in html or "unusual traffic" in html.lower():
-                raise RuntimeError("Google Scholar returned a CAPTCHA")
-            if "gsc_prf_in" not in html and "profile" not in html.lower():
-                raise RuntimeError("Unexpected Google Scholar response")
-            return html
+                return validate_html(resp.read().decode("utf-8", errors="replace"))
         except Exception as exc:  # noqa: BLE001 - retry transient/blocking errors
             last_error = exc
-            print(f"fetch attempt {attempt + 1}/{attempts} failed: {exc}")
-            time.sleep(5 * (attempt + 1))
-    raise RuntimeError(f"Failed to fetch {url}: {last_error}")
+            print(f"direct fetch attempt {attempt + 1}/{attempts} failed: {exc}")
+            time.sleep(2)
+    print(f"direct fetch unavailable, trying Tor SOCKS proxy {TOR_SOCKS}")
+    return None
+
+
+def fetch_via_tor(url, attempts=6):
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            cmd = [
+                "curl", "-sS", "--socks5-hostname", TOR_SOCKS,
+                "-m", "45", "-A", HEADERS["User-Agent"],
+                "-H", "Accept-Language: en-US,en;q=0.9",
+                "-w", "\n__HTTP_STATUS__%{http_code}",
+                url,
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            out = proc.stdout
+            code_match = re.search(r"__HTTP_STATUS__(\d+)$", out)
+            status = int(code_match.group(1)) if code_match else 0
+            html = out[: code_match.start()] if code_match else out
+            if proc.returncode != 0:
+                raise RuntimeError(proc.stderr.strip()[:200])
+            if status != 200:
+                raise RuntimeError(f"HTTP {status}")
+            return validate_html(html)
+        except Exception as exc:  # noqa: BLE001 - retry transient/blocking errors
+            last_error = exc
+            print(f"tor fetch attempt {attempt + 1}/{attempts} failed: {exc}")
+            time.sleep(3 * (attempt + 1))
+    raise RuntimeError(f"Failed to fetch {url} directly or via Tor: {last_error}")
+
+
+def fetch(url):
+    html = fetch_direct(url)
+    if html is not None:
+        return html
+    return fetch_via_tor(url)
 
 
 def text_of(pattern, html, default=""):
