@@ -1,3 +1,1 @@
-jsonpickle==1.4.2
-scholarly==1.5.1
-bibtexparser==1.4.0
+# No third-party dependencies: main.py uses only the Python standard library.

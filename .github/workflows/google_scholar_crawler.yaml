@@ -26,8 +26,6 @@ jobs:
     - name: Run
       run: |
         cd ./google_scholar_crawler
-        python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt
         python3 main.py
         cd ./results
         git init
