@@ -12,9 +12,9 @@
 <link rel="preconnect" href="https://img.shields.io">
 
 {%- comment -%}
-  Warm up the visitor-map origins and start the widget download during the
-  initial page load; the map itself is interactive only after this script and
-  the widget's own jQuery arrive, which is slow from some networks.
+  Warm up the visitor-map origins and start both downloads during the initial
+  page load: the widget script and its jQuery come from far-away networks, so
+  discovering them late makes the map appear several seconds after the page.
 {%- endcomment -%}
 {%- assign vm = site.visitor_map -%}
 {%- if vm.enabled and vm.key and vm.key != "" -%}
@@ -22,7 +22,7 @@
 {%- assign vm_land = vm.land_color | default: "245b87" -%}
 {%- assign vm_text = vm.text_color | default: "245b87" -%}
 <link rel="preconnect" href="https://mapmyvisitors.com">
-<link rel="preconnect" href="https://code.jquery.com">
+<link rel="preload" as="script" href="{{ '/assets/js/vendor/jquery/jquery-1.12.4.min.js' | relative_url }}">
 <link rel="preload" as="script" href="https://mapmyvisitors.com/map.js?d={{ vm.key | uri_escape }}&amp;cl={{ vm_land }}&amp;co={{ vm_ocean }}&amp;ct={{ vm_text }}&amp;w=a">
 {%- endif -%}
 

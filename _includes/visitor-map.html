@@ -4,8 +4,10 @@
     are always hidden. Only the separately fetched cumulative total is shown.
   - The total comes from the `visitor-stats` branch, refreshed by
     .github/workflows/visitor-total.yml from the public MapMyVisitors stats page.
-  - Both scripts are deferred: the total is a ~100-byte JSON, the map widget
-    (jQuery + jVectorMap) is injected once the browser is idle.
+  - The total is a tiny JSON fetched from the `visitor-stats` branch; the map
+    widget is loaded with a same-origin jQuery (the provider's own fallback,
+    code.jquery.com, is blocked or slow on some networks) and retried when the
+    provider answers with an overloaded 503 page.
 {%- endcomment -%}
 {%- assign vm = site.visitor_map -%}
 {%- if vm.enabled and vm.key and vm.key != "" -%}
@@ -18,7 +20,8 @@
   {%- capture vm_total_src %}https://raw.githubusercontent.com/{{ site.repository }}/visitor-stats/visitor_total.json{% endcapture -%}
 {%- endif -%}
 <div class="profile-card__visitors" role="group" aria-label="Visitor map and total pageviews"
-     style="--vm-ocean: #{{ vm_ocean }}" data-visitor-group data-total-src="{{ vm_total_src | strip }}">
+     style="--vm-ocean: #{{ vm_ocean }}" data-visitor-group data-total-src="{{ vm_total_src | strip }}"
+     data-jquery-src="{{ '/assets/js/vendor/jquery/jquery-1.12.4.min.js' | relative_url }}">
   <a class="visitor-map__total" href="{{ vm_stats }}" target="_blank" rel="noopener noreferrer"
      data-visitor-total title="View total pageviews on MapMyVisitors">
     <span class="visitor-map__count" data-visitor-count hidden></span>
@@ -62,11 +65,14 @@
     mapLabel.observe(mount, { childList: true, subtree: true });
 
     // Start immediately (the head preload already opened the connection):
-    // the widget's own jQuery and map script are the slow part on far-away
-    // networks, so waiting for browser idle only delays the map by seconds.
+    // the third-party scripts are the slow part on far-away networks, so
+    // waiting for browser idle only delays the map by seconds.
     var widgetSrc = mount.getAttribute("data-widget-src");
+    var jquerySrc = group.getAttribute("data-jquery-src");
     var attempt = 0;
     var MAX_ATTEMPTS = 3;
+    var slowRetries = 0;
+    var SLOW_RETRIES = 3;
 
     var status = document.createElement("p");
     status.className = "visitor-map__status";
@@ -77,26 +83,61 @@
       return !!mount.querySelector("#mapmyvisitors-widget");
     }
 
+    function scheduleRetry() {
+      if (widgetReady()) return;
+      attempt += 1;
+      if (attempt > MAX_ATTEMPTS) {
+        status.textContent = "Visitor map unavailable";
+        // The provider has multi-hour overloads; keep probing occasionally so
+        // a page left open heals itself once it recovers.
+        if (slowRetries < SLOW_RETRIES) {
+          slowRetries += 1;
+          attempt = 0;
+          setTimeout(function () {
+            if (widgetReady()) return;
+            status.textContent = "Loading visitor map…";
+            loadMap();
+          }, 60000);
+        }
+        return;
+      }
+      setTimeout(loadMap, 4000 * attempt);
+    }
+
+    // The widget bundles its own libs but expects jQuery. Its loader falls back
+    // to code.jquery.com, which can be slow or unreachable; preload our own
+    // copy and hand it over through the hook the loader checks first.
+    function ensureJQuery(next) {
+      if (window.vmap_jq) { next(); return; }
+      var s = document.createElement("script");
+      s.async = true;
+      s.src = jquerySrc;
+      s.onload = function () {
+        if (!window.vmap_jq && window.jQuery) {
+          window.vmap_jq = window.jQuery.noConflict(true);
+        }
+        next();
+      };
+      s.onerror = scheduleRetry;
+      document.head.appendChild(s);
+    }
+
     // The provider occasionally answers with an overloaded 503 page; because
     // that page is HTML the browser blocks it as a script and fires onerror,
     // so retry with backoff instead of leaving the rail blank.
     function loadMap() {
       if (widgetReady()) return;
-      var stale = mount.querySelector("script#mapmyvisitors");
-      if (stale) stale.remove();      // the widget expects exactly one host
-      var s = document.createElement("script");
-      s.id = "mapmyvisitors";         // the widget locates its host by this id
-      s.async = true;
-      s.src = attempt ? widgetSrc + "&retry=" + attempt : widgetSrc;
-      s.onerror = function () {
-        if (attempt < MAX_ATTEMPTS) {
-          attempt += 1;
-          setTimeout(loadMap, 4000 * attempt);
-        } else {
-          status.textContent = "Visitor map unavailable";
-        }
-      };
-      mount.appendChild(s);
+      ensureJQuery(function () {
+        if (widgetReady()) return;
+        var stale = mount.querySelector("script#mapmyvisitors");
+        if (stale) stale.remove();      // the widget expects exactly one host
+        var s = document.createElement("script");
+        s.id = "mapmyvisitors";         // the widget locates its host by this id
+        s.async = true;
+        s.src = attempt ? widgetSrc + "&retry=" + attempt : widgetSrc;
+        s.onerror = scheduleRetry;
+        mount.appendChild(s);
+      });
     }
     loadMap();
 
