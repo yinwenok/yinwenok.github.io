@@ -106,9 +106,9 @@ def parse_publications(html, scholar_id):
 
 def crawl():
     encoded_id = urllib.parse.quote(SCHOLAR_ID)
-    first_url = (
-        f"{BASE_URL}?user={encoded_id}&hl=en&cstart=0&pagesize=100"
-    )
+    # Use the default page size: adding pagesize=100 makes Google Scholar
+    # answer 403 Forbidden for datacenter IPs such as GitHub Actions runners.
+    first_url = f"{BASE_URL}?user={encoded_id}&hl=en"
     first_html = fetch(first_url)
 
     author = {
@@ -131,13 +131,12 @@ def crawl():
     author["publications"].update(parse_publications(first_html, SCHOLAR_ID))
 
     # Follow pagination if the profile has more than one page of publications.
+    # Google Scholar's default page size is 20.
+    page_size = 20
     seen_ids = set(author["publications"])
-    start = 100
-    while True:
-        if len(seen_ids) < start:
-            # Only request further pages when the previous page was full.
-            break
-        page_url = f"{BASE_URL}?user={encoded_id}&hl=en&cstart={start}&pagesize=100"
+    start = page_size
+    while len(seen_ids) >= start:
+        page_url = f"{BASE_URL}?user={encoded_id}&hl=en&cstart={start}"
         page_html = fetch(page_url)
         page_pubs = parse_publications(page_html, SCHOLAR_ID)
         new_ids = set(page_pubs) - seen_ids
@@ -145,7 +144,7 @@ def crawl():
             break
         author["publications"].update({k: page_pubs[k] for k in new_ids})
         seen_ids |= new_ids
-        start += 100
+        start += page_size
 
     author["updated"] = str(datetime.now())
     return author
